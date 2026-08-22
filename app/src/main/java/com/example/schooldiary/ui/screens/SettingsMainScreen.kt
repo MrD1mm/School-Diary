@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -40,6 +41,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +61,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,10 +69,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
+import com.bymrd1mm.schooldiary.GeminiClient
 import com.bymrd1mm.schooldiary.SettingsManager
 import com.example.schooldiary.BlackBg
 import com.example.schooldiary.Tr
@@ -95,6 +102,7 @@ import com.example.schooldiary.Zinc900
 import com.example.schooldiary.daysOrder
 import com.example.schooldiary.ui.components.ExportCheckboxItem
 import com.example.schooldiary.ui.components.TextAnimated
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,10 +115,12 @@ fun SettingsMainScreen(
     val context = LocalContext.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
 
     val isKeyboardOpen = WindowInsets.ime.getBottom(density) > 0
 
     var apiKey by remember { mutableStateOf(settingsManager.apiKey) }
+    var selectedModel by remember { mutableStateOf(settingsManager.geminiModel) }
     val isUnsaved by remember { derivedStateOf { apiKey != settingsManager.apiKey } }
 
     var showExportMenu by remember { mutableStateOf(false) }
@@ -120,12 +130,42 @@ fun SettingsMainScreen(
     var exportApi by remember { mutableStateOf(false) }
     var exportArchived by remember { mutableStateOf(true) }
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showModelSheet by remember { mutableStateOf(false) }
+    var availableModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isModelsLoading by remember { mutableStateOf(false) }
+    var modelsError by remember { mutableStateOf<String?>(null) }
 
-    // --- НАЛАШТУВАННЯ ПЛАВНОЇ ТА М'ЯКОЇ ПРУЖИНИ ---
-    // Менший stiffness робить анімацію повільнішою і плавнішою
-    val SMOOTH_STIFFNESS = 200f // Spring.StiffnessLow
-    val SMOOTH_DAMPING = 0.9f // Майже без відскоку, просто м'яке гальмування
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val modelSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val SMOOTH_STIFFNESS = 200f
+    val SMOOTH_DAMPING = 0.9f
+
+    fun loadModels() {
+        if (settingsManager.apiKey.isBlank()) {
+            modelsError = Tr.get("no_api_key", currentLang)
+            isModelsLoading = false
+            return
+        }
+        isModelsLoading = true
+        modelsError = null
+        coroutineScope.launch {
+            val result = GeminiClient.fetchAvailableModels(settingsManager.apiKey)
+            result.onSuccess { models ->
+                availableModels = models
+                isModelsLoading = false
+            }.onFailure {
+                modelsError = Tr.get("error_loading_models", currentLang)
+                isModelsLoading = false
+            }
+        }
+    }
+
+    LaunchedEffect(showModelSheet) {
+        if (showModelSheet) {
+            loadModels()
+        }
+    }
 
     val exportLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -181,7 +221,6 @@ fun SettingsMainScreen(
             .background(BlackBg)
             .statusBarsPadding()
             .imePadding()
-            // Закриття клавіатури при натисканні на фон
             .pointerInput(Unit) {
                 detectTapGestures(onTap = {
                     focusManager.clearFocus()
@@ -270,6 +309,7 @@ fun SettingsMainScreen(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
                                 .clickable { navController.navigate("settings_bells") },
                             colors = CardDefaults.cardColors(containerColor = Zinc800),
                             shape = RoundedCornerShape(16.dp)
@@ -281,24 +321,27 @@ fun SettingsMainScreen(
                                 Text(
                                     "⏰",
                                     fontSize = 24.sp
-                                ); Spacer(modifier = Modifier.width(16.dp)); Column {
-                                TextAnimated(
-                                    text = Tr.get(
-                                        "bells",
-                                        currentLang
-                                    ), fontSize = 18.sp, fontWeight = FontWeight.Bold
-                                ); TextAnimated(
-                                text = Tr.get("lessons_and_bells", currentLang),
-                                color = Zinc500,
-                                fontSize = 12.sp
-                            )
-                            }
+                                )
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column {
+                                    TextAnimated(
+                                        text = Tr.get("bells", currentLang),
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    TextAnimated(
+                                        text = Tr.get("lessons_and_bells", currentLang),
+                                        color = Zinc500,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
                         }
                         daysOrder.forEach { dayKey ->
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
                                     .clickable { navController.navigate("edit_day/$dayKey") },
                                 colors = CardDefaults.cardColors(containerColor = Zinc900),
                                 shape = RoundedCornerShape(16.dp)
@@ -312,11 +355,12 @@ fun SettingsMainScreen(
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Spacer(modifier = Modifier.weight(1f)); Icon(
-                                    Icons.Filled.Edit,
-                                    null,
-                                    tint = Zinc500
-                                )
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Icon(
+                                        Icons.Filled.Edit,
+                                        null,
+                                        tint = Zinc500
+                                    )
                                 }
                             }
                         }
@@ -353,7 +397,35 @@ fun SettingsMainScreen(
                     )
             ) {
                 Column(modifier = Modifier.padding(13.dp)) {
-                    Text(Tr.get("api_key_desc", currentLang), color = Zinc500, fontSize = 11.sp)
+                    // Інлайн опис моделі (чистий плоский текст без підкреслень та бейджів)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = Tr.get("uses_model", currentLang),
+                            color = Zinc500,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = selectedModel,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clickable {
+                                    if (settingsManager.apiKey.isBlank()) {
+                                        Toast.makeText(
+                                            context,
+                                            Tr.get("no_api_key", currentLang),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
+                                        showModelSheet = true
+                                    }
+                                }
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Row(
@@ -434,12 +506,14 @@ fun SettingsMainScreen(
                             text = Tr.get("get_key", currentLang),
                             color = Zinc500,
                             fontSize = 11.sp
-                        ); Spacer(modifier = Modifier.width(4.dp)); Icon(
-                        Icons.Default.ArrowOutward,
-                        null,
-                        tint = Zinc500,
-                        modifier = Modifier.size(10.dp)
-                    )
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            Icons.Default.ArrowOutward,
+                            null,
+                            tint = Zinc500,
+                            modifier = Modifier.size(10.dp)
+                        )
                     }
                 }
             }
@@ -494,6 +568,7 @@ fun SettingsMainScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(56.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable { showExportMenu = true },
                         colors = CardDefaults.cardColors(containerColor = Zinc900),
                         shape = RoundedCornerShape(16.dp)
@@ -507,18 +582,21 @@ fun SettingsMainScreen(
                                 Icons.Default.Upload,
                                 null,
                                 tint = Color.White
-                            ); Spacer(modifier = Modifier.width(8.dp)); TextAnimated(
-                            text = Tr.get(
-                                "export",
-                                currentLang
-                            ), fontWeight = FontWeight.Bold
-                        )
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            TextAnimated(
+                                text = Tr.get(
+                                    "export",
+                                    currentLang
+                                ), fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                     Card(
                         modifier = Modifier
                             .weight(1f)
                             .height(56.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 importLauncher.launch(
                                     arrayOf(
@@ -539,19 +617,21 @@ fun SettingsMainScreen(
                                 Icons.Default.Download,
                                 null,
                                 tint = Color.White
-                            ); Spacer(modifier = Modifier.width(8.dp)); TextAnimated(
-                            text = Tr.get(
-                                "import",
-                                currentLang
-                            ), fontWeight = FontWeight.Bold
-                        )
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            TextAnimated(
+                                text = Tr.get(
+                                    "import",
+                                    currentLang
+                                ), fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
             }
         }
 
-        // ModalBottomSheet
+        // ModalBottomSheet для експорту
         if (showExportMenu) {
             ModalBottomSheet(
                 onDismissRequest = { showExportMenu = false },
@@ -652,6 +732,127 @@ fun SettingsMainScreen(
                 }
             }
         }
+
+        // ModalBottomSheet для вибору моделі
+        if (showModelSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showModelSheet = false },
+                sheetState = modelSheetState,
+                containerColor = Zinc900,
+                contentColor = Color.White,
+                dragHandle = { BottomSheetDefaults.DragHandle(color = Zinc700) }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp)
+                        .padding(top = 8.dp, bottom = 24.dp)
+                ) {
+                    Text(
+                        text = Tr.get("select_model_sheet_title", currentLang),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+
+                    if (isModelsLoading) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(150.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = Tr.get("loading_models", currentLang),
+                                    color = Zinc500,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    } else if (modelsError != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = modelsError ?: Tr.get("error_loading_models", currentLang),
+                                color = Zinc500,
+                                fontSize = 14.sp
+                            )
+                            Button(
+                                onClick = { loadModels() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = Tr.get("retry", currentLang),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 400.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(availableModels) { model ->
+                                val isSelected = model == selectedModel
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Zinc800)
+                                        .clickable {
+                                            settingsManager.geminiModel = model
+                                            selectedModel = model
+                                            showModelSheet = false
+                                            Toast.makeText(
+                                                context,
+                                                Tr.get("saved", currentLang),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = model,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
-

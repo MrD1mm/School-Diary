@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.example.schooldiary.BellTime
+import com.example.schooldiary.DEFAULT_GEMINI_MODEL
 import com.example.schooldiary.FileType
 import com.example.schooldiary.Homework
 import com.example.schooldiary.Lesson
@@ -37,7 +38,7 @@ import java.util.Scanner
 import java.util.UUID
 import kotlin.math.absoluteValue
 
-// --- МЕНЕДЖЕРИ (Ті самі, без змін) ---
+// --- МЕНЕДЖЕРИ ---
 
 class MySpaceManager(private val context: Context) {
     private val prefs = context.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
@@ -47,7 +48,6 @@ class MySpaceManager(private val context: Context) {
     init {
         if (!rootDir.exists()) rootDir.mkdirs()
     }
-
 
     fun getActiveSubjects(): List<String> {
         val json = prefs.getString("myspace_subjects", "[]")
@@ -68,7 +68,7 @@ class MySpaceManager(private val context: Context) {
 
         fun saveNote(note: SubjectNote) {
             val current = getNotes(note.subject).toMutableList()
-            current.add(0, note) // Додаємо нову вгору
+            current.add(0, note)
             prefs.edit().putString("notes_${note.subject}", gson.toJson(current)).apply()
         }
 
@@ -312,6 +312,10 @@ class SettingsManager(private val context: Context) {
         get() = prefs.getString("groq_api_key", "") ?: ""
         set(value) = prefs.edit().putString("groq_api_key", value).apply()
 
+    var geminiModel: String
+        get() = prefs.getString("gemini_model", DEFAULT_GEMINI_MODEL) ?: DEFAULT_GEMINI_MODEL
+        set(value) = prefs.edit().putString("gemini_model", value).apply()
+
     fun exportData(
         incSchedule: Boolean,
         incBells: Boolean,
@@ -340,7 +344,10 @@ class SettingsManager(private val context: Context) {
                 prefs.getString("bell_data", gson.toJson(defaultBellSchedule))
             )
             if (incSpace) allData.put("myspace_subjects", prefs.getString("myspace_subjects", "[]"))
-            if (incApi) allData.put("groq_api_key", prefs.getString("groq_api_key", ""))
+            if (incApi) {
+                allData.put("groq_api_key", prefs.getString("groq_api_key", ""))
+                allData.put("gemini_model", geminiModel)
+            }
 
             val jsonFile = File(tempDir, "data.json")
             jsonFile.writeText(allData.toString())
@@ -417,6 +424,10 @@ class SettingsManager(private val context: Context) {
             if (json.has("groq_api_key")) editor.putString(
                 "groq_api_key",
                 json.getString("groq_api_key")
+            )
+            if (json.has("gemini_model")) editor.putString(
+                "gemini_model",
+                json.getString("gemini_model")
             )
             editor.commit()
 
@@ -573,13 +584,63 @@ object SimpleAudioPlayer {
 
 object GeminiClient {
     private const val URL_TEMPLATE =
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=%s"
+        "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s"
+    private const val MODELS_URL_TEMPLATE =
+        "https://generativelanguage.googleapis.com/v1beta/models?key=%s"
 
-    suspend fun transcribeAudio(file: File, apiKey: String): String? = withContext(Dispatchers.IO) {
+    suspend fun fetchAvailableModels(apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) return@withContext Result.failure(IllegalArgumentException("API Key is empty"))
+
+        try {
+            val url = URL(String.format(MODELS_URL_TEMPLATE, apiKey))
+            val connection = url.openConnection() as HttpURLConnection
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 10000
+            connection.readTimeout = 10000
+
+            if (connection.responseCode == 200) {
+                val response = Scanner(connection.inputStream).useDelimiter("\\A")
+                    .let { if (it.hasNext()) it.next() else "" }
+                val jsonResponse = JSONObject(response)
+                val modelsArray = jsonResponse.optJSONArray("models") ?: return@withContext Result.success(emptyList())
+                val modelList = mutableListOf<String>()
+
+                for (i in 0 until modelsArray.length()) {
+                    val modelObj = modelsArray.getJSONObject(i)
+                    val name = modelObj.optString("name", "")
+                    val methods = modelObj.optJSONArray("supportedGenerationMethods")
+                    var supportsGenerateContent = false
+                    if (methods != null) {
+                        for (j in 0 until methods.length()) {
+                            if (methods.optString(j) == "generateContent") {
+                                supportsGenerateContent = true
+                                break
+                            }
+                        }
+                    }
+                    val cleanName = name.removePrefix("models/")
+                    if (supportsGenerateContent && cleanName.contains("gemini", ignoreCase = true)) {
+                        modelList.add(cleanName)
+                    }
+                }
+                Result.success(modelList.sortedDescending())
+            } else {
+                Result.failure(Exception("HTTP error: ${connection.responseCode}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun transcribeAudio(
+        file: File,
+        apiKey: String,
+        model: String = DEFAULT_GEMINI_MODEL
+    ): String? = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || !file.exists() || file.length() == 0L) return@withContext null
 
         try {
-            val url = URL(String.format(URL_TEMPLATE, apiKey))
+            val url = URL(String.format(URL_TEMPLATE, model, apiKey))
             val connection = url.openConnection() as HttpURLConnection
             connection.requestMethod = "POST"
             connection.doOutput = true

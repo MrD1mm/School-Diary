@@ -269,7 +269,41 @@ fun WriteHomeworkScreen(
                                     Spacer(modifier = Modifier.height(16.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(Zinc800, RoundedCornerShape(12.dp)).padding(8.dp)) {
                                         Box(modifier = Modifier.weight(1f)) {
-                                            TelegramAudioPlayer(isPlaying = isPlayingPreview, onPlayPause = { if (isPlayingPreview) { SimpleAudioPlayer.stop(); isPlayingPreview = false } else { isPlayingPreview = true; audioFile?.let { SimpleAudioPlayer.play(it.absolutePath) { isPlayingPreview = false } } } }, onTranscribe = { if (apiKey.isBlank()) { Toast.makeText(context, Tr.get("no_api_key", lang), Toast.LENGTH_LONG).show(); return@TelegramAudioPlayer }; isTranscribing = true; coroutineScope.launch { audioFile?.let { val transcript = GeminiClient.transcribeAudio(it, apiKey); isTranscribing = false; if (!transcript.isNullOrBlank()) { text += (if (text.isNotEmpty()) " " else "") + transcript } else { Toast.makeText(context, "Не розпізнано", Toast.LENGTH_SHORT).show() } } } }, isTranscribing = isTranscribing, lang = lang, isSaved = false)
+                                            TelegramAudioPlayer(
+                                                isPlaying = isPlayingPreview,
+                                                onPlayPause = {
+                                                    if (isPlayingPreview) {
+                                                        SimpleAudioPlayer.stop()
+                                                        isPlayingPreview = false
+                                                    } else {
+                                                        isPlayingPreview = true
+                                                        audioFile?.let {
+                                                            SimpleAudioPlayer.play(it.absolutePath) { isPlayingPreview = false }
+                                                        }
+                                                    }
+                                                },
+                                                onTranscribe = {
+                                                    if (apiKey.isBlank()) {
+                                                        Toast.makeText(context, Tr.get("no_api_key", lang), Toast.LENGTH_LONG).show()
+                                                        return@TelegramAudioPlayer
+                                                    }
+                                                    isTranscribing = true
+                                                    coroutineScope.launch {
+                                                        audioFile?.let {
+                                                            val transcript = GeminiClient.transcribeAudio(it, apiKey, settingsManager.geminiModel)
+                                                            isTranscribing = false
+                                                            if (!transcript.isNullOrBlank()) {
+                                                                text += (if (text.isNotEmpty()) " " else "") + transcript
+                                                            } else {
+                                                                Toast.makeText(context, "Не розпізнано", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                isTranscribing = isTranscribing,
+                                                lang = lang,
+                                                isSaved = false
+                                            )
                                         }
                                         IconButton(onClick = { SimpleAudioPlayer.stop(); audioFile = null }) { Icon(Icons.Default.Close, null, tint = Zinc500) }
                                     }

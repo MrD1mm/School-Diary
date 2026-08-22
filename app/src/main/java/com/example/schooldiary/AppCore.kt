@@ -3,6 +3,8 @@ package com.example.schooldiary
 import androidx.compose.ui.graphics.Color
 import java.util.UUID
 
+const val DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
+
 // --- СИСТЕМА ПЕРЕКЛАДІВ ---
 object Tr {
     val data = mapOf(
@@ -67,7 +69,13 @@ object Tr {
             "end" to "Кінець",
             "api_setup" to "Налаштування Google Gemini",
             "api_key_hint" to "Введи Gemini API Key",
-            "api_key_desc" to "Використовує модель Gemini 2.5 Flash",
+            "api_key_desc" to "Використовує моделі Gemini",
+            "uses_model" to "Використовує модель ",
+            "choose_model" to "Модель Gemini",
+            "select_model_sheet_title" to "Оберіть модель",
+            "loading_models" to "Завантаження моделей...",
+            "error_loading_models" to "Не вдалося отримати моделі",
+            "retry" to "Повторити",
             "get_key" to "Отримати ключ (aistudio.google.com)",
             "key_saved" to "Ключ збережено",
             "no_api_key" to "Спочатку введіть API ключ Gemini в налаштуваннях!",
@@ -165,7 +173,13 @@ object Tr {
             "end" to "Конец",
             "api_setup" to "Настройки Google Gemini",
             "api_key_hint" to "Введите Gemini API Key",
-            "api_key_desc" to "Использует модель Gemini 2.5 Flash",
+            "api_key_desc" to "Использует модели Gemini",
+            "uses_model" to "Использует модель ",
+            "choose_model" to "Модель Gemini",
+            "select_model_sheet_title" to "Выберите модель",
+            "loading_models" to "Загрузка моделей...",
+            "error_loading_models" to "Не удалось получить модели",
+            "retry" to "Повторить",
             "get_key" to "Получить ключ (aistudio.google.com)",
             "key_saved" to "Ключ сохранен",
             "no_api_key" to "Сначала введите API ключ Gemini в настройках!",
@@ -264,7 +278,13 @@ object Tr {
             "end" to "End",
             "api_setup" to "Google Gemini Setup",
             "api_key_hint" to "Enter Gemini API Key",
-            "api_key_desc" to "Uses Gemini 2.5 Flash model",
+            "api_key_desc" to "Uses Gemini models",
+            "uses_model" to "Uses model ",
+            "choose_model" to "Gemini Model",
+            "select_model_sheet_title" to "Select Model",
+            "loading_models" to "Loading models...",
+            "error_loading_models" to "Failed to load models",
+            "retry" to "Retry",
             "get_key" to "Get key (aistudio.google.com)",
             "key_saved" to "Key saved",
             "no_api_key" to "Enter Gemini API Key in settings first!",

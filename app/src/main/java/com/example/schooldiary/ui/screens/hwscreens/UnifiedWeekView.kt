@@ -238,7 +238,8 @@ fun WeekViewContent(
                                     val transcript =
                                         GeminiClient.transcribeAudio(
                                             File(path),
-                                            settingsManager.apiKey
+                                            settingsManager.apiKey,
+                                            settingsManager.geminiModel
                                         )
                                     transcribingId = null
                                     if (!transcript.isNullOrBlank()) {
@@ -443,7 +444,8 @@ fun DaySection(
                     Toast.makeText(context, Tr.get("copied", lang), Toast.LENGTH_SHORT).show()
                 }, modifier = Modifier
                     .size(32.dp)
-                    .background(Zinc900, RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Zinc900)
             ) {
                 Icon(
                     Icons.Default.ContentCopy,

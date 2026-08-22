@@ -242,7 +242,8 @@ fun ListViewContent(
                                             coroutineScope.launch {
                                                 val transcript = GeminiClient.transcribeAudio(
                                                     File(path),
-                                                    settingsManager.apiKey
+                                                    settingsManager.apiKey,
+                                                    settingsManager.geminiModel
                                                 )
                                                 transcribingId = null
                                                 if (!transcript.isNullOrBlank()) {
@@ -477,6 +478,7 @@ fun HomeworkListCard(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
                         .clickable {
                             homeworks.forEach {
                                 onDeleteHw(
