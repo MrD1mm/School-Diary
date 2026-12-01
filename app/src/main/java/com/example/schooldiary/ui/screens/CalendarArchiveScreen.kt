@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -62,6 +64,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -73,10 +76,12 @@ import com.example.schooldiary.BlackBg
 import com.example.schooldiary.BlueAction
 import com.example.schooldiary.Homework
 import com.example.schooldiary.Tr
+import com.example.schooldiary.Zinc400
 import com.example.schooldiary.Zinc500
 import com.example.schooldiary.Zinc700
 import com.example.schooldiary.Zinc800
 import com.example.schooldiary.Zinc900
+import com.example.schooldiary.ui.components.EmptyStateView
 import com.example.schooldiary.ui.components.SimpleHeader
 import java.time.LocalDate
 import java.time.YearMonth
@@ -99,18 +104,21 @@ fun CalendarArchiveScreen(navController: NavController, hwManager: HomeworkManag
 
     // Завантаження архівних завдань
     LaunchedEffect(Unit) {
-        archivedTasks = hwManager.getHomeworkListAsync().filter { it.isArchived }
+        archivedTasks = hwManager.getAllArchivedHomeworkListAsync()
     }
 
     fun getDisplayDate(hw: Homework): LocalDate {
-        return if (!hw.targetDate.isNullOrEmpty()) {
+        val rawTarget = hw.targetDate?.trim()?.substringBefore("T")?.substringBefore(" ")
+        if (!rawTarget.isNullOrEmpty()) {
             try {
-                LocalDate.parse(hw.targetDate)
-            } catch (e: Exception) {
-                LocalDate.parse(hw.date)
+                return LocalDate.parse(rawTarget)
+            } catch (_: Exception) {
             }
-        } else {
-            LocalDate.parse(hw.date)
+        }
+        return try {
+            LocalDate.parse(hw.date.trim().substringBefore("T").substringBefore(" "))
+        } catch (_: Exception) {
+            LocalDate.now()
         }
     }
 
@@ -137,31 +145,35 @@ fun CalendarArchiveScreen(navController: NavController, hwManager: HomeworkManag
         ) {
             Column(
                 modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 32.dp)
             ) {
                 Text(
-                    text = "${selectedDate.dayOfMonth}.${selectedDate.monthValue}.${selectedDate.year}",
+                    text = "%02d.%02d.%d".format(selectedDate.dayOfMonth, selectedDate.monthValue, selectedDate.year),
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                     modifier = Modifier.padding(bottom = 20.dp)
                 )
 
                 if (tasksForSelectedDate.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(Tr.get("events_none", lang), color = Zinc500, fontSize = 16.sp)
-                    }
+                    EmptyStateView(
+                        icon = Icons.Outlined.EventBusy,
+                        title = Tr.get("events_none", lang),
+                        subtitle = Tr.get("events_none_hint", lang),
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
                 } else {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(items = tasksForSelectedDate, key = { it.id }) { hw ->
+                        items(
+                            items = tasksForSelectedDate,
+                            key = { it.sharedKey ?: it.id.toString() }
+                        ) { hw ->
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -190,6 +202,23 @@ fun CalendarArchiveScreen(navController: NavController, hwManager: HomeworkManag
                                     Text(hw.icon, fontSize = 28.sp)
                                     Spacer(modifier = Modifier.width(16.dp))
                                     Column(modifier = Modifier.fillMaxWidth()) {
+                                        if (!hw.authorName.isNullOrBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(bottom = 6.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Zinc900)
+                                                    .border(1.dp, Zinc700, RoundedCornerShape(6.dp))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${Tr.get("from_author", lang)} ${hw.authorName}",
+                                                    color = Zinc400,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = hw.subject,
                                             fontWeight = FontWeight.Bold,
@@ -391,7 +420,8 @@ fun CalendarArchiveScreen(navController: NavController, hwManager: HomeworkManag
                                             text = date.dayOfMonth.toString(),
                                             color = if (isToday && !isSelected) BlueAction else Color.White,
                                             fontSize = 16.sp,
-                                            fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Normal
+                                            fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            style = TextStyle(fontFeatureSettings = "tnum")
                                         )
 
                                         if (hasEvent) {

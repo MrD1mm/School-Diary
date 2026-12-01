@@ -3,6 +3,7 @@ package com.example.schooldiary.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -142,7 +144,19 @@ fun WriteHomeworkScreen(
         }
 
         val savedAudioPath = audioFile?.let { saveAudioToInternalStorage(context, it) }
-        hwManager.saveHomework(Homework(id = System.currentTimeMillis(), subject = finalSubject, text = text, imagePaths = selectedImages.toList(), date = LocalDate.now().toString(), icon = finalIcon, targetDay = targetDayName, audioPath = savedAudioPath, targetDate = targetDateReal))
+        hwManager.saveHomework(
+            Homework(
+                id = System.currentTimeMillis(),
+                subject = finalSubject,
+                text = text,
+                imagePaths = selectedImages.toList(),
+                date = LocalDate.now().toString(),
+                icon = finalIcon,
+                targetDay = targetDayName,
+                audioPath = savedAudioPath,
+                targetDate = targetDateReal
+            )
+        )
         Toast.makeText(context, "${Tr.get("saved", lang)} -> $targetDateReal", Toast.LENGTH_SHORT).show()
         navController.navigate("home") { popUpTo("home") { inclusive = true } }
     }
@@ -214,7 +228,7 @@ fun WriteHomeworkScreen(
                         } else {
                             Text(icon, fontSize = 24.sp)
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(subject, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                                 Text(Tr.get("recording_new", lang), color = Zinc500, fontSize = 12.sp)
                             }
@@ -337,7 +351,7 @@ fun WriteHomeworkScreen(
                                 }
                             },
                             onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); focusManager.clearFocus(); showDaySelector = true }
-                        ),
+                        ).testTag("save_hw_btn"),
                         contentAlignment = Alignment.Center
                     ) { Icon(Icons.Outlined.Check, null, tint = saveBtnIconColor) }
                 }
@@ -346,7 +360,7 @@ fun WriteHomeworkScreen(
 
         if (showDaySelector) {
             ModalBottomSheet(onDismissRequest = { showDaySelector = false }, sheetState = sheetState, containerColor = Zinc900, contentColor = Color.White, dragHandle = { BottomSheetDefaults.DragHandle(color = Zinc700) }) {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
                     Text(Tr.get("choose_day", lang), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(bottom = 16.dp))
                     daysOrder.forEach { dayKey ->
                         Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).clickable { showDaySelector = false; saveHomeworkToDate(manualDayKey = dayKey) }, colors = CardDefaults.cardColors(containerColor = Zinc800)) {

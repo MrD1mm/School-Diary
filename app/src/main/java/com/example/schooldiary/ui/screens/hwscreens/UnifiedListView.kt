@@ -13,7 +13,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,13 +49,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bymrd1mm.schooldiary.GeminiClient
@@ -62,10 +79,13 @@ import com.bymrd1mm.schooldiary.getNextLessonDay
 import com.example.schooldiary.Homework
 import com.example.schooldiary.Lesson
 import com.example.schooldiary.Tr
+import com.example.schooldiary.Zinc400
 import com.example.schooldiary.Zinc500
+import com.example.schooldiary.Zinc700
 import com.example.schooldiary.Zinc800
 import com.example.schooldiary.Zinc900
 import com.example.schooldiary.ui.components.AsyncImagePreview
+import com.example.schooldiary.ui.components.EmptyStateView
 import com.example.schooldiary.ui.components.ImageViewer
 import com.example.schooldiary.ui.components.TelegramAudioPlayer
 import kotlinx.coroutines.delay
@@ -83,7 +103,9 @@ fun ListViewContent(
     topPadding: androidx.compose.ui.unit.Dp,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onTransfer: (Homework) -> Unit,
-    onTransferCustom: (Homework) -> Unit
+    onTransferCustom: (Homework) -> Unit,
+    onArchiveFriendHw: (Homework) -> Unit = {},
+    onEditHw: (Homework) -> Unit = {}
 ) {
     val displayItems by remember(hwList, currentSchedule) {
         derivedStateOf {
@@ -121,6 +143,8 @@ fun ListViewContent(
     }
 
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
     val hwManager = remember { HomeworkManager(context.applicationContext) }
     val coroutineScope = rememberCoroutineScope()
 
@@ -130,7 +154,11 @@ fun ListViewContent(
 
     if (displayItems.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), Alignment.Center) {
-            Text(Tr.get("no_tasks", lang), color = Zinc500)
+            EmptyStateView(
+                icon = Icons.Outlined.TaskAlt,
+                title = Tr.get("no_tasks", lang),
+                subtitle = Tr.get("no_tasks_hint", lang)
+            )
         }
     } else {
         LazyColumn(
@@ -159,30 +187,79 @@ fun ListViewContent(
                         )
                     )
                 ) {
+                    val isFriend = !hw.authorUid.isNullOrBlank()
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Zinc900),
                         shape = RoundedCornerShape(20.dp),
                         border = if (isExtra) BorderStroke(1.dp, Color.White) else null,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .combinedClickable(
+                                onClick = {},
+                                onDoubleClick = if (!isFriend) {
+                                    {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onEditHw(hw)
+                                    }
+                                } else null,
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val trimmedText = hw.text.trim()
+                                    val copyText = if (trimmedText.isNotEmpty()) {
+                                        "• ${hw.subject} — $trimmedText"
+                                    } else {
+                                        "• ${hw.subject}"
+                                    }
+                                    clipboardManager.setText(AnnotatedString(copyText))
+                                    Toast.makeText(context, Tr.get("copied", lang), Toast.LENGTH_SHORT).show()
+                                }
+                            )
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            if (isExtra) {
-                                Row(modifier = Modifier.padding(bottom = 12.dp)) {
-                                    Text(
-                                        text = Tr.get("extra_badge", lang),
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                            if (isExtra || (isFriend && !hw.authorName.isNullOrBlank())) {
+                                Row(
+                                    modifier = Modifier.padding(bottom = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isExtra) {
+                                        Text(
+                                            text = Tr.get("extra_badge", lang),
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (isFriend && !hw.authorName.isNullOrBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Zinc800)
+                                                .border(1.dp, Zinc700, RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                .testTag("friend_author_badge")
+                                        ) {
+                                            Text(
+                                                text = "${Tr.get("from_author", lang)} ${hw.authorName}",
+                                                color = Zinc400,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 if (hw.icon.isNotBlank() && hw.icon != "📌") {
                                     Text(hw.icon, fontSize = 24.sp)
                                     Spacer(Modifier.width(12.dp))
                                 }
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         hw.subject,
                                         fontWeight = FontWeight.Bold,
@@ -193,22 +270,41 @@ fun ListViewContent(
                                     val dateDisplay = try {
                                         val date = LocalDate.parse(cleanDateStr)
                                         val formatter =
-                                            java.time.format.DateTimeFormatter.ofPattern("dd.MM.YYYY")
+                                            java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")
                                         " (${date.format(formatter)})"
                                     } catch (e: Exception) {
                                         ""
                                     }
 
                                     Text(
-                                        "${Tr.get("recorded_on", lang)} ${
+                                        text = "${Tr.get("recorded_on", lang)} ${
                                             Tr.get(
                                                 hw.targetDay,
                                                 lang
                                             )
                                         }$dateDisplay",
                                         color = Zinc500,
-                                        fontSize = 12.sp
+                                        fontSize = 12.sp,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
                                     )
+                                }
+                                if (!isFriend) {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onEditHw(hw)
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("edit_hw_btn_${hw.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = Tr.get("edit_hw_title", lang),
+                                            tint = Zinc500,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -281,12 +377,31 @@ fun ListViewContent(
                                         }
                                     }
                                 }
+                            } else if (hw.hasLocalMedia && hw.audioPath == null) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.testTag("local_media_badge")
+                                ) {
+                                    androidx.compose.material3.Icon(
+                                        Icons.Outlined.Devices,
+                                        contentDescription = null,
+                                        tint = Zinc500,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = Tr.get("local_media_badge", lang),
+                                        color = Zinc500,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
 
                             Spacer(Modifier.height(12.dp))
 
                             AnimatedVisibility(
-                                visible = isOverdue(hw),
+                                visible = !isFriend && isOverdue(hw),
                                 enter = fadeIn() + expandVertically(),
                                 exit = fadeOut() + shrinkVertically()
                             ) {
@@ -335,10 +450,14 @@ fun ListViewContent(
                                     coroutineScope.launch {
                                         delay(400) // Чекаємо завершення анімації зникнення
                                         if (playingAudioId == hw.id) SimpleAudioPlayer.stop()
-                                        hwManager.archiveHomework(hw.id)
-                                        val idx = hwList.indexOfFirst { it.id == hw.id }
-                                        if (idx != -1) {
-                                            hwList[idx] = hwList[idx].copy(isArchived = true)
+                                        if (isFriend) {
+                                            onArchiveFriendHw(hw)
+                                        } else {
+                                            hwManager.archiveHomework(hw.id)
+                                            val idx = hwList.indexOfFirst { it.id == hw.id }
+                                            if (idx != -1) {
+                                                hwList[idx] = hwList[idx].copy(isArchived = true)
+                                            }
                                         }
                                     }
                                 },
@@ -352,7 +471,10 @@ fun ListViewContent(
                                     .padding(vertical = 4.dp),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text(Tr.get("done", lang), fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (isFriend) Tr.get("done_for_me", lang) else Tr.get("done", lang),
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -365,6 +487,7 @@ fun ListViewContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeworkListCard(
     homeworks: List<Homework>,
@@ -376,14 +499,50 @@ fun HomeworkListCard(
     onDeleteHw: (Long) -> Unit,
     onViewImage: (List<String>, Int) -> Unit,
     onTransferCustom: (Homework) -> Unit,
-    lang: String
+    lang: String,
+    startPadding: Dp = 48.dp,
+    endPadding: Dp = 0.dp,
+    authorBadgeName: String? = null,
+    doneLabel: String? = null,
+    onDoubleTapEdit: ((List<Homework>) -> Unit)? = null
 ) {
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
     Card(
         colors = CardDefaults.cardColors(containerColor = Zinc800),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 48.dp, bottom = 12.dp)
+            .padding(start = startPadding, end = endPadding, bottom = 12.dp)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {},
+                onDoubleClick = if (authorBadgeName == null && onDoubleTapEdit != null) {
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDoubleTapEdit(homeworks)
+                    }
+                } else null,
+                onLongClick = {
+                    val subjectName = homeworks.firstOrNull()?.subject?.trim().orEmpty()
+                    if (subjectName.isNotEmpty()) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val combinedText = homeworks
+                            .mapNotNull { it.text.takeIf { t -> t.isNotBlank() } }
+                            .joinToString(", ")
+                        val copyText = if (combinedText.isNotBlank()) {
+                            "• $subjectName — $combinedText"
+                        } else {
+                            "• $subjectName"
+                        }
+                        clipboardManager.setText(AnnotatedString(copyText))
+                        Toast.makeText(context, Tr.get("copied", lang), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
     ) {
         Column(
             modifier = Modifier
@@ -395,6 +554,23 @@ fun HomeworkListCard(
                 )
                 .padding(12.dp)
         ) {
+            if (!authorBadgeName.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Zinc900)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .testTag("friend_author_badge")
+                ) {
+                    Text(
+                        text = "${Tr.get("from_author", lang)} $authorBadgeName",
+                        color = Zinc400,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
 
             val allText =
                 homeworks.mapNotNull { it.text.takeIf { t -> t.isNotBlank() } }
@@ -441,29 +617,49 @@ fun HomeworkListCard(
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
+            } else if (homeworks.any { it.hasLocalMedia && it.imagePaths.isEmpty() && it.audioPath == null }) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(bottom = 8.dp).testTag("local_media_badge")
+                ) {
+                    androidx.compose.material3.Icon(
+                        Icons.Outlined.Devices,
+                        contentDescription = null,
+                        tint = Zinc500,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = Tr.get("local_media_badge", lang),
+                        color = Zinc500,
+                        fontSize = 11.sp
+                    )
+                }
             }
 
-            homeworks.forEach { hw ->
-                if (isOverdue(hw) && getNextLessonDay(
-                        hw.subject,
-                        currentSchedule,
-                        isTransfer = true
-                    ) == "UNKNOWN"
-                ) {
-                    OutlinedButton(
-                        onClick = { onTransferCustom(hw) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = Color.White.copy(
-                                alpha = 0.7f
-                            )
-                        ),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+            if (authorBadgeName == null) {
+                homeworks.forEach { hw ->
+                    if (isOverdue(hw) && getNextLessonDay(
+                            hw.subject,
+                            currentSchedule,
+                            isTransfer = true
+                        ) == "UNKNOWN"
                     ) {
-                        Text(Tr.get("overdue_pick_date", lang), textAlign = TextAlign.Center)
+                        OutlinedButton(
+                            onClick = { onTransferCustom(hw) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = Color.White.copy(
+                                    alpha = 0.7f
+                                )
+                            ),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+                        ) {
+                            Text(Tr.get("overdue_pick_date", lang), textAlign = TextAlign.Center)
+                        }
                     }
                 }
             }
@@ -473,7 +669,7 @@ fun HomeworkListCard(
                 horizontalArrangement = Arrangement.End
             ) {
                 Text(
-                    text = Tr.get("done", lang),
+                    text = doneLabel ?: Tr.get("done", lang),
                     color = Zinc500,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,

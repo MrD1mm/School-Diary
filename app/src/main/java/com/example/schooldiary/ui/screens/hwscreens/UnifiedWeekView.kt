@@ -28,7 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -47,15 +47,18 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bymrd1mm.schooldiary.GeminiClient
 import com.bymrd1mm.schooldiary.HomeworkManager
+import com.bymrd1mm.schooldiary.LessonTimerState
 import com.bymrd1mm.schooldiary.SettingsManager
 import com.bymrd1mm.schooldiary.SimpleAudioPlayer
 import com.bymrd1mm.schooldiary.getNextLessonDay
+import com.bymrd1mm.schooldiary.rememberLessonTimerState
 import com.example.schooldiary.BellTime
 import com.example.schooldiary.CardDark
 import com.example.schooldiary.Homework
@@ -80,7 +83,9 @@ fun WeekViewContent(
     topPadding: androidx.compose.ui.unit.Dp,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onTransfer: (Homework) -> Unit,
-    onTransferCustom: (Homework) -> Unit
+    onTransferCustom: (Homework) -> Unit,
+    onArchiveFriendHw: (Homework) -> Unit = {},
+    onEditHws: (List<Homework>) -> Unit = {}
 ) {
     val daysKeys =
         listOf("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
@@ -90,18 +95,22 @@ fun WeekViewContent(
     val thisSaturdayStr = mondayDateObj.plusDays(5).toString()
     val thisSundayStr = mondayDateObj.plusDays(6).toString()
 
-    val hasSat by remember(hwList) {
+    val hasSat by remember(hwList, currentSchedule) {
         derivedStateOf {
-            hwList.any {
+            val hasSatHw = hwList.any {
                 !it.isArchived && it.targetDate?.trim()?.substringBefore("T") == thisSaturdayStr
             }
+            val hasSatLessons = currentSchedule["SATURDAY"]?.any { it.subject.isNotBlank() } == true
+            hasSatHw || hasSatLessons
         }
     }
-    val hasSun by remember(hwList) {
+    val hasSun by remember(hwList, currentSchedule) {
         derivedStateOf {
-            hwList.any {
+            val hasSunHw = hwList.any {
                 !it.isArchived && it.targetDate?.trim()?.substringBefore("T") == thisSundayStr
             }
+            val hasSunLessons = currentSchedule["SUNDAY"]?.any { it.subject.isNotBlank() } == true
+            hasSunHw || hasSunLessons
         }
     }
 
@@ -171,6 +180,9 @@ fun WeekViewContent(
     var viewingImages by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
     var playingAudioId by remember { mutableStateOf<Long?>(null) }
     var transcribingId by remember { mutableStateOf<Long?>(null) }
+    val timerState by rememberLessonTimerState(schedule = currentSchedule, bells = bells)
+    val todayDayName = todayDateObj.dayOfWeek.name
+    val activeLessonIdxToday = (timerState as? LessonTimerState.InLesson)?.currentLesson?.index
 
     LazyColumn(
         state = listState,
@@ -213,6 +225,7 @@ fun WeekViewContent(
                         daysDiff = daysDiff,
                         isFocused = (index == targetIndex),
                         isAfter16 = isAfter16,
+                        activeLessonIndex = if (daysDiff == 0L && dayKey == todayDayName) activeLessonIdxToday else null,
                         playingAudioId = playingAudioId,
                         transcribingId = transcribingId,
                         onPlayAudio = { id, path ->
@@ -269,6 +282,8 @@ fun WeekViewContent(
                         onViewImage = { paths, idx -> viewingImages = Pair(paths, idx) },
                         onTransfer = onTransfer,
                         onTransferCustom = onTransferCustom,
+                        onArchiveFriendHw = onArchiveFriendHw,
+                        onEditHws = onEditHws,
                         lang = lang
                     )
                 }
@@ -292,6 +307,7 @@ fun DaySection(
     daysDiff: Long,
     isFocused: Boolean,
     isAfter16: Boolean,
+    activeLessonIndex: Int? = null,
     playingAudioId: Long?,
     transcribingId: Long?,
     onPlayAudio: (Long, String) -> Unit,
@@ -300,6 +316,8 @@ fun DaySection(
     onViewImage: (List<String>, Int) -> Unit,
     onTransfer: (Homework) -> Unit,
     onTransferCustom: (Homework) -> Unit,
+    onArchiveFriendHw: (Homework) -> Unit,
+    onEditHws: (List<Homework>) -> Unit = {},
     lang: String
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -329,7 +347,7 @@ fun DaySection(
 
             if (!isCorrectDate) return@filter false
 
-            if (isOverdue(hw)) {
+            if (hw.authorUid.isNullOrBlank() && isOverdue(hw)) {
                 val nextDay = getNextLessonDay(hw.subject, currentSchedule, isTransfer = true)
                 if (nextDay != "UNKNOWN") {
                     return@filter false
@@ -373,14 +391,15 @@ fun DaySection(
                 if (isFocused) Color.White else Color.Transparent,
                 RoundedCornerShape(16.dp)
             )
+            .clip(RoundedCornerShape(16.dp))
             .background(CardDark, RoundedCornerShape(16.dp))
             .animateContentSize()
-            .padding(16.dp)
+            .padding(vertical = 16.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 12.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -468,22 +487,37 @@ fun DaySection(
                     val homeworks = findHomeworks(lesson.subject)
 
                     val overdueHomeworks = hwMap[lesson.subject.trim()]?.filter { hw ->
-                        isOverdue(hw) && getNextLessonDay(
+                        hw.authorUid.isNullOrBlank() && isOverdue(hw) && getNextLessonDay(
                             hw.subject,
                             currentSchedule,
                             isTransfer = true
                         ) == dayKey
                     } ?: emptyList()
 
+                    val isNow = activeLessonIndex == i
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                            .then(
+                                if (isNow) Modifier
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                else Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.width(40.dp)) {
-                            Text(timeStart, color = Color.White, fontSize = 13.sp)
-                            Text(timeEnd, color = Zinc500, fontSize = 11.sp)
+                            Text(
+                                text = timeStart,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = if (isNow) FontWeight.Bold else FontWeight.Normal
+                            )
+                            Text(
+                                text = timeEnd,
+                                color = Zinc500,
+                                fontSize = 11.sp
+                            )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         if (lesson.icon.isNotBlank() && lesson.icon != "📌") {
@@ -491,7 +525,28 @@ fun DaySection(
                             Spacer(modifier = Modifier.width(12.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(lesson.subject, color = Color.White, fontSize = 16.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = lesson.subject,
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = if (isNow) FontWeight.Bold else FontWeight.Normal
+                                )
+                                if (isNow) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = Tr.get("timer_now_badge", lang),
+                                        color = Color.Black,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color.White)
+                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                            .testTag("timer_now_badge")
+                                    )
+                                }
+                            }
                         }
                         if (lesson.room.isNotEmpty()) Text(
                             lesson.room,
@@ -505,7 +560,11 @@ fun DaySection(
                         enter = fadeIn() + expandVertically(),
                         exit = fadeOut() + shrinkVertically()
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                        ) {
                             val countText =
                                 if (overdueHomeworks.size > 1) " (${overdueHomeworks.size})" else ""
                             Row(
@@ -539,13 +598,17 @@ fun DaySection(
                         }
                     }
 
+                    val myHomeworks = homeworks.filter { it.authorUid.isNullOrBlank() }
+                    val friendGroups = homeworks.filter { !it.authorUid.isNullOrBlank() }
+                        .groupBy { it.authorUid!! }
+
                     AnimatedVisibility(
-                        visible = homeworks.isNotEmpty(),
+                        visible = myHomeworks.isNotEmpty(),
                         enter = fadeIn() + expandVertically(),
                         exit = fadeOut() + shrinkVertically()
                     ) {
                         HomeworkListCard(
-                            homeworks = homeworks,
+                            homeworks = myHomeworks,
                             currentSchedule = currentSchedule,
                             playingAudioId = playingAudioId,
                             transcribingId = transcribingId,
@@ -554,20 +617,58 @@ fun DaySection(
                             onDeleteHw = onDeleteHw,
                             onViewImage = onViewImage,
                             onTransferCustom = onTransferCustom,
-                            lang = lang
+                            lang = lang,
+                            startPadding = 64.dp,
+                            endPadding = 16.dp,
+                            onDoubleTapEdit = onEditHws
                         )
+                    }
+
+                    friendGroups.forEach { (_, friendHws) ->
+                        AnimatedVisibility(
+                            visible = friendHws.isNotEmpty(),
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            HomeworkListCard(
+                                homeworks = friendHws,
+                                currentSchedule = currentSchedule,
+                                playingAudioId = playingAudioId,
+                                transcribingId = transcribingId,
+                                onPlayAudio = onPlayAudio,
+                                onTranscribe = onTranscribe,
+                                onDeleteHw = { id ->
+                                    friendHws.find { it.id == id }?.let(onArchiveFriendHw)
+                                },
+                                onViewImage = onViewImage,
+                                onTransferCustom = onTransferCustom,
+                                lang = lang,
+                                startPadding = 64.dp,
+                                endPadding = 16.dp,
+                                authorBadgeName = friendHws.firstOrNull()?.authorName,
+                                doneLabel = Tr.get("done_for_me", lang)
+                            )
+                        }
                     }
                 } else {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
                             .alpha(0.5f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.width(40.dp)) {
-                            Text(timeStart, color = Zinc500, fontSize = 13.sp)
-                            Text(timeEnd, color = Zinc500, fontSize = 11.sp)
+                            Text(
+                                text = timeStart,
+                                color = Zinc500,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = timeEnd,
+                                color = Zinc500,
+                                fontSize = 11.sp
+                            )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("☕", fontSize = 20.sp)
@@ -580,7 +681,16 @@ fun DaySection(
                         )
                     }
                 }
-                if (i < maxIndex) Divider(color = Zinc800, thickness = 0.5.dp)
+                val currentIsNow = activeLessonIndex == i && lesson.subject.isNotEmpty()
+                val nextIsNow = activeLessonIndex == (i + 1) &&
+                    lessons.getOrNull(i + 1)?.subject?.isNotEmpty() == true
+                if (i < maxIndex && !currentIsNow && !nextIsNow) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = Zinc800,
+                        thickness = 0.5.dp
+                    )
+                }
             }
         } else {
             if (dayKey != "SATURDAY" && dayKey != "SUNDAY") {
@@ -588,7 +698,7 @@ fun DaySection(
                     Tr.get("no_lessons", lang),
                     color = Zinc500,
                     fontSize = 14.sp,
-                    modifier = Modifier.padding(8.dp)
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                 )
             }
         }
@@ -607,14 +717,18 @@ fun DaySection(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Spacer(modifier = Modifier.height(16.dp))
-                Divider(color = Zinc800, thickness = 1.dp)
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = Zinc800,
+                    thickness = 1.dp
+                )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = Tr.get("extra_tasks", lang),
                     color = Zinc500,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
                 )
 
                 extraSubjectsHistory.forEach { (subj, icon) ->
@@ -628,7 +742,7 @@ fun DaySection(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.width(40.dp)) {}
@@ -640,18 +754,48 @@ fun DaySection(
                                 Text(subj, color = Color.White, fontSize = 16.sp)
                             }
 
-                            HomeworkListCard(
-                                homeworks = hws,
-                                currentSchedule = currentSchedule,
-                                playingAudioId = playingAudioId,
-                                transcribingId = transcribingId,
-                                onPlayAudio = onPlayAudio,
-                                onTranscribe = onTranscribe,
-                                onDeleteHw = onDeleteHw,
-                                onViewImage = onViewImage,
-                                onTransferCustom = onTransferCustom,
-                                lang = lang
-                            )
+                            val myExtra = hws.filter { it.authorUid.isNullOrBlank() }
+                            val friendExtraGroups = hws.filter { !it.authorUid.isNullOrBlank() }
+                                .groupBy { it.authorUid!! }
+
+                            if (myExtra.isNotEmpty()) {
+                                HomeworkListCard(
+                                    homeworks = myExtra,
+                                    currentSchedule = currentSchedule,
+                                    playingAudioId = playingAudioId,
+                                    transcribingId = transcribingId,
+                                    onPlayAudio = onPlayAudio,
+                                    onTranscribe = onTranscribe,
+                                    onDeleteHw = onDeleteHw,
+                                    onViewImage = onViewImage,
+                                    onTransferCustom = onTransferCustom,
+                                    lang = lang,
+                                    startPadding = 64.dp,
+                                    endPadding = 16.dp,
+                                    onDoubleTapEdit = onEditHws
+                                )
+                            }
+
+                            friendExtraGroups.forEach { (_, friendHws) ->
+                                HomeworkListCard(
+                                    homeworks = friendHws,
+                                    currentSchedule = currentSchedule,
+                                    playingAudioId = playingAudioId,
+                                    transcribingId = transcribingId,
+                                    onPlayAudio = onPlayAudio,
+                                    onTranscribe = onTranscribe,
+                                    onDeleteHw = { id ->
+                                        friendHws.find { it.id == id }?.let(onArchiveFriendHw)
+                                    },
+                                    onViewImage = onViewImage,
+                                    onTransferCustom = onTransferCustom,
+                                    lang = lang,
+                                    startPadding = 64.dp,
+                                    endPadding = 16.dp,
+                                    authorBadgeName = friendHws.firstOrNull()?.authorName,
+                                    doneLabel = Tr.get("done_for_me", lang)
+                                )
+                            }
                         }
                     }
                 }

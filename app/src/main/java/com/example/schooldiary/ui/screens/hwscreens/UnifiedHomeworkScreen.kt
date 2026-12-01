@@ -35,8 +35,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.CalendarToday
-import androidx.compose.material.icons.outlined.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -62,9 +62,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -99,6 +101,7 @@ fun UnifiedHomeworkScreen(
     scheduleManager: ScheduleManager,
     bellManager: BellManager,
     settingsManager: SettingsManager,
+    syncRevision: Int = 0,
     lang: String
 ) {
     var viewMode by remember { mutableStateOf(ViewMode.WEEK) }
@@ -106,6 +109,7 @@ fun UnifiedHomeworkScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
 
     val vibrator = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -122,11 +126,22 @@ fun UnifiedHomeworkScreen(
     val screenWidthPx = context.resources.displayMetrics.widthPixels.toFloat()
     val triggerThreshold = -screenWidthPx * 0.22f
 
-    val hwList = remember { mutableStateListOf<Homework>().apply { addAll(hwManager.getHomeworkList()) } }
-    val currentSchedule = remember { scheduleManager.getSchedule() }
-    val bells = remember { bellManager.getBells() }
+    val hwList = remember {
+        mutableStateListOf<Homework>().apply { addAll(hwManager.getMergedActiveHomeworkList()) }
+    }
+    var currentSchedule by remember { mutableStateOf(scheduleManager.getSchedule()) }
+    var bells by remember { mutableStateOf(bellManager.getBells()) }
+
+    LaunchedEffect(syncRevision) {
+        hwList.clear()
+        hwList.addAll(hwManager.getMergedActiveHomeworkList())
+        currentSchedule = scheduleManager.getSchedule()
+        bells = bellManager.getBells()
+    }
 
     var hwForCustomTransfer by remember { mutableStateOf<Homework?>(null) }
+    var hwPendingEdit by remember { mutableStateOf<Homework?>(null) }
+    var hwGroupPendingPick by remember { mutableStateOf<List<Homework>?>(null) }
     val isPastThreshold by remember { derivedStateOf { offsetX.value <= triggerThreshold } }
     var hasVibrated by remember { mutableStateOf(false) }
 
@@ -150,16 +165,25 @@ fun UnifiedHomeworkScreen(
     }
 
     val onTransferHw = { hw: Homework ->
-        scope.launch {
-            val newDate = getNextLessonDate(hw.subject, currentSchedule, isTransfer = true)
-            val newDay = getNextLessonDay(hw.subject, currentSchedule, isTransfer = true)
-            val updatedHw = hw.copy(targetDate = newDate, targetDay = newDay)
+        if (hw.authorUid.isNullOrBlank()) {
+            scope.launch {
+                val newDate = getNextLessonDate(hw.subject, currentSchedule, isTransfer = true)
+                val newDay = getNextLessonDay(hw.subject, currentSchedule, isTransfer = true)
+                val updatedHw = hw.copy(targetDate = newDate, targetDay = newDay)
 
-            hwManager.updateHomework(updatedHw)
-            val idx = hwList.indexOfFirst { it.id == hw.id }
-            if (idx != -1) {
-                hwList[idx] = updatedHw
+                hwManager.updateHomework(updatedHw)
+                val idx = hwList.indexOfFirst { it.id == hw.id }
+                if (idx != -1) {
+                    hwList[idx] = updatedHw
+                }
             }
+        }
+    }
+
+    val onArchiveFriendHw: (Homework) -> Unit = { friendHw ->
+        scope.launch {
+            hwManager.archiveFriendHomework(friendHw)
+            hwList.removeAll { it.id == friendHw.id }
         }
     }
 
@@ -265,7 +289,16 @@ fun UnifiedHomeworkScreen(
                         topPadding = 100.dp,
                         bottomPadding = 40.dp,
                         onTransfer = { onTransferHw(it) },
-                        onTransferCustom = { hwForCustomTransfer = it }
+                        onTransferCustom = { if (it.authorUid.isNullOrBlank()) hwForCustomTransfer = it },
+                        onArchiveFriendHw = onArchiveFriendHw,
+                        onEditHws = { list ->
+                            val editable = list.filter { it.authorUid.isNullOrBlank() }
+                            if (editable.size == 1) {
+                                hwPendingEdit = editable.first()
+                            } else if (editable.size > 1) {
+                                hwGroupPendingPick = editable
+                            }
+                        }
                     )
                 else
                     ListViewContent(
@@ -276,7 +309,13 @@ fun UnifiedHomeworkScreen(
                         topPadding = 100.dp,
                         bottomPadding = 40.dp,
                         onTransfer = { onTransferHw(it) },
-                        onTransferCustom = { hwForCustomTransfer = it }
+                        onTransferCustom = { if (it.authorUid.isNullOrBlank()) hwForCustomTransfer = it },
+                        onArchiveFriendHw = onArchiveFriendHw,
+                        onEditHw = { hw ->
+                            if (hw.authorUid.isNullOrBlank()) {
+                                hwPendingEdit = hw
+                            }
+                        }
                     )
             }
         }
@@ -336,25 +375,31 @@ fun UnifiedHomeworkScreen(
 
             IconButton(
                 onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     viewMode = if (viewMode == ViewMode.WEEK) ViewMode.LIST else ViewMode.WEEK
                 },
-                modifier = Modifier
-                    .background(Zinc800, CircleShape)
-                    .size(40.dp)
+                modifier = Modifier.size(48.dp)
             ) {
-                AnimatedContent(
-                    targetState = viewMode,
-                    transitionSpec = {
-                        (fadeIn(animationSpec = tween(200)) + rotationIn())
-                            .togetherWith(fadeOut(animationSpec = tween(200)) + rotationOut())
-                    },
-                    label = "iconMorph"
-                ) { mode ->
-                    Icon(
-                        imageVector = if (mode == ViewMode.WEEK) Icons.Outlined.FormatListBulleted else Icons.Outlined.CalendarToday,
-                        contentDescription = null,
-                        tint = Color.White
-                    )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(Zinc800, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedContent(
+                        targetState = viewMode,
+                        transitionSpec = {
+                            (fadeIn(animationSpec = tween(200)) + rotationIn())
+                                .togetherWith(fadeOut(animationSpec = tween(200)) + rotationOut())
+                        },
+                        label = "iconMorph"
+                    ) { mode ->
+                        Icon(
+                            imageVector = if (mode == ViewMode.WEEK) Icons.AutoMirrored.Filled.List else Icons.Default.DateRange,
+                            contentDescription = null,
+                            tint = Color.White
+                        )
+                    }
                 }
             }
         }
@@ -425,6 +470,34 @@ fun UnifiedHomeworkScreen(
                     )
                 )
             }
+        }
+
+        hwGroupPendingPick?.let { list ->
+            EditHomeworkPickerSheet(
+                homeworks = list,
+                lang = lang,
+                onDismiss = { hwGroupPendingPick = null },
+                onSelect = { selected ->
+                    hwGroupPendingPick = null
+                    hwPendingEdit = selected
+                }
+            )
+        }
+
+        hwPendingEdit?.let { targetHw ->
+            EditHomeworkSheet(
+                homework = targetHw,
+                lang = lang,
+                onDismiss = { hwPendingEdit = null },
+                onSave = { updatedHw ->
+                    hwPendingEdit = null
+                    hwManager.updateHomework(updatedHw)
+                    val idx = hwList.indexOfFirst { it.id == updatedHw.id }
+                    if (idx != -1) {
+                        hwList[idx] = updatedHw
+                    }
+                }
+            )
         }
     }
 }

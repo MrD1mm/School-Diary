@@ -41,9 +41,10 @@ import kotlin.math.absoluteValue
 // --- МЕНЕДЖЕРИ ---
 
 class MySpaceManager(private val context: Context) {
-    private val prefs = context.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
-    private val rootDir = File(context.filesDir, "myspace")
+    private val rootDir = File(appContext.filesDir, "myspace")
 
     init {
         if (!rootDir.exists()) rootDir.mkdirs()
@@ -56,7 +57,8 @@ class MySpaceManager(private val context: Context) {
     }
 
     class NoteManager(context: Context) {
-        private val prefs = context.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
+        private val appContext = context.applicationContext
+        private val prefs = appContext.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
         private val gson = Gson()
 
         fun getNotes(subject: String): List<SubjectNote> {
@@ -70,12 +72,24 @@ class MySpaceManager(private val context: Context) {
             val current = getNotes(note.subject).toMutableList()
             current.add(0, note)
             prefs.edit().putString("notes_${note.subject}", gson.toJson(current)).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                coordinator.syncMySpaceNoteIfSignedIn(note)
+            }
         }
 
         fun deleteNote(subject: String, noteId: Long) {
             val current = getNotes(subject).toMutableList()
             current.removeAll { it.id == noteId }
             prefs.edit().putString("notes_$subject", gson.toJson(current)).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                coordinator.deleteMySpaceNoteIfSignedIn(noteId)
+            }
+        }
+
+        fun replaceNotesForSubjectFromCloud(subject: String, notes: List<SubjectNote>) {
+            prefs.edit().putString("notes_$subject", gson.toJson(notes)).apply()
         }
     }
 
@@ -85,6 +99,10 @@ class MySpaceManager(private val context: Context) {
             current.add(subject)
             prefs.edit().putString("myspace_subjects", gson.toJson(current)).apply()
             File(rootDir, subject).mkdirs()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                coordinator.syncMySpaceFoldersIfSignedIn(current)
+            }
         }
     }
 
@@ -95,6 +113,10 @@ class MySpaceManager(private val context: Context) {
             try {
                 File(rootDir, subject).deleteRecursively()
             } catch (e: Exception) {
+            }
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                coordinator.deleteMySpaceFolderIfSignedIn(subject)
             }
         }
     }
@@ -141,6 +163,10 @@ class MySpaceManager(private val context: Context) {
 
     fun saveSubjectsOrder(subjects: List<String>) {
         prefs.edit().putString("myspace_subjects", gson.toJson(subjects)).apply()
+        val coordinator = CloudSyncCoordinator.getInstance(appContext)
+        if (!coordinator.isApplyingCloudUpdate) {
+            coordinator.syncMySpaceFoldersIfSignedIn(subjects)
+        }
     }
 
     private fun getFileType(file: File): FileType {
@@ -180,7 +206,8 @@ class MySpaceManager(private val context: Context) {
 }
 
 class BellManager(context: Context) {
-    private val prefs = context.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
     fun getBells(): List<BellTime> {
         val json = prefs.getString("bell_data", null)
@@ -192,11 +219,18 @@ class BellManager(context: Context) {
 
     fun saveBells(bells: List<BellTime>) {
         prefs.edit().putString("bell_data", gson.toJson(bells)).apply()
+        val coordinator = CloudSyncCoordinator.getInstance(appContext)
+        if (!coordinator.isApplyingCloudUpdate) {
+            ReminderScheduler(appContext).scheduleNextLessonAlert()
+            coordinator.syncScheduleAndBellsIfSignedIn()
+            coordinator.notifyLocalDataChanged()
+        }
     }
 }
 
 class ScheduleManager(context: Context) {
-    private val prefs = context.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
     fun getSchedule(): Map<String, List<Lesson>> {
         val json = prefs.getString("schedule_data", null)
@@ -208,6 +242,12 @@ class ScheduleManager(context: Context) {
 
     fun saveSchedule(schedule: Map<String, List<Lesson>>) {
         prefs.edit().putString("schedule_data", gson.toJson(schedule)).apply()
+        val coordinator = CloudSyncCoordinator.getInstance(appContext)
+        if (!coordinator.isApplyingCloudUpdate) {
+            ReminderScheduler(appContext).scheduleNextLessonAlert()
+            coordinator.syncScheduleAndBellsIfSignedIn()
+            coordinator.notifyLocalDataChanged()
+        }
     }
 
     fun getUniqueSubjects(schedule: Map<String, List<Lesson>>): List<Lesson> {
@@ -220,7 +260,8 @@ class ScheduleManager(context: Context) {
 }
 
 class HomeworkManager(context: Context) {
-    private val prefs = context.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
 
     suspend fun getHomeworkListAsync(): List<Homework> = withContext(Dispatchers.IO) {
@@ -237,18 +278,109 @@ class HomeworkManager(context: Context) {
         return gson.fromJson(json, object : TypeToken<List<Homework>>() {}.type)
     }
 
+    fun getFriendActiveHomeworkList(): List<Homework> {
+        val json = prefs.getString("friend_active_hw", null) ?: return emptyList()
+        return try {
+            gson.fromJson(json, object : TypeToken<List<Homework>>() {}.type) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun replaceFriendActiveFromCloud(items: List<Homework>) {
+        prefs.edit().putString("friend_active_hw", gson.toJson(items)).apply()
+    }
+
+    fun getFriendArchivedHomeworkList(): List<Homework> {
+        val json = prefs.getString("friend_archived_hw", null) ?: return emptyList()
+        return try {
+            gson.fromJson(json, object : TypeToken<List<Homework>>() {}.type) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun replaceFriendArchivedFromCloud(items: List<Homework>) {
+        prefs.edit().putString("friend_archived_hw", gson.toJson(items)).apply()
+    }
+
+    fun getMergedActiveHomeworkList(): List<Homework> {
+        val ownActive = getHomeworkList().filter { !it.isArchived }
+        val archivedFriendKeys = getFriendArchivedHomeworkList()
+            .mapNotNull { it.sharedKey }
+            .toSet()
+        val friendActive = getFriendActiveHomeworkList().filter { friendHw ->
+            !friendHw.isArchived && (friendHw.sharedKey == null || friendHw.sharedKey !in archivedFriendKeys)
+        }
+        return ownActive + friendActive
+    }
+
+    suspend fun getAllArchivedHomeworkListAsync(): List<Homework> = withContext(Dispatchers.IO) {
+        val ownArchived = getHomeworkListAsync().filter { it.isArchived }
+        val friendArchived = getFriendArchivedHomeworkList()
+        (ownArchived + friendArchived).distinctBy { it.sharedKey ?: it.id.toString() }
+    }
+
+    fun archiveFriendHomework(friendHw: Homework) {
+        val key = friendHw.sharedKey ?: "${friendHw.authorUid ?: "friend"}_${friendHw.id}"
+        val archivedCopy = friendHw.copy(
+            isArchived = true,
+            imagePaths = emptyList(),
+            audioPath = null,
+            reminderAt = null,
+            sharedKey = key,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        val currentArchived = getFriendArchivedHomeworkList()
+            .filter { it.sharedKey != key }
+            .toMutableList()
+        currentArchived.add(0, archivedCopy)
+        prefs.edit().putString("friend_archived_hw", gson.toJson(currentArchived)).apply()
+
+        val remainingActive = getFriendActiveHomeworkList().filter { it.sharedKey != key }
+        prefs.edit().putString("friend_active_hw", gson.toJson(remainingActive)).apply()
+
+        val coordinator = CloudSyncCoordinator.getInstance(appContext)
+        if (!coordinator.isApplyingCloudUpdate) {
+            coordinator.syncFriendArchiveItemIfSignedIn(archivedCopy)
+            coordinator.notifyLocalDataChanged()
+        }
+    }
+
+    fun replaceAllFromCloud(items: List<Homework>) {
+        prefs.edit().putString("hw_data", gson.toJson(items)).apply()
+    }
+
     fun saveHomework(hw: Homework) {
+        val prepared = hw.copy(
+            hasLocalMedia = hw.hasLocalMedia || hw.imagePaths.isNotEmpty() || !hw.audioPath.isNullOrBlank(),
+            updatedAtMillis = System.currentTimeMillis()
+        )
         val list = getHomeworkList().toMutableList()
-        list.add(hw)
+        list.add(prepared)
         prefs.edit().putString("hw_data", gson.toJson(list)).apply()
+        val coordinator = CloudSyncCoordinator.getInstance(appContext)
+        if (!coordinator.isApplyingCloudUpdate) {
+            coordinator.syncHomeworkItemIfSignedIn(prepared)
+            coordinator.notifyLocalDataChanged()
+        }
     }
 
     fun updateHomework(updatedHw: Homework) {
+        val prepared = updatedHw.copy(
+            hasLocalMedia = updatedHw.hasLocalMedia || updatedHw.imagePaths.isNotEmpty() || !updatedHw.audioPath.isNullOrBlank(),
+            updatedAtMillis = System.currentTimeMillis()
+        )
         val list = getHomeworkList().toMutableList()
-        val index = list.indexOfFirst { it.id == updatedHw.id }
+        val index = list.indexOfFirst { it.id == prepared.id }
         if (index != -1) {
-            list[index] = updatedHw
+            list[index] = prepared
             prefs.edit().putString("hw_data", gson.toJson(list)).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                coordinator.syncHomeworkItemIfSignedIn(prepared)
+                coordinator.notifyLocalDataChanged()
+            }
         }
     }
 
@@ -270,12 +402,21 @@ class HomeworkManager(context: Context) {
                 }
             }
 
-            list[index] = hw.copy(
+            val archivedHw = hw.copy(
                 isArchived = true,
                 imagePaths = emptyList(),
-                audioPath = null
+                audioPath = null,
+                hasLocalMedia = false,
+                reminderAt = null,
+                updatedAtMillis = System.currentTimeMillis()
             )
+            list[index] = archivedHw
             prefs.edit().putString("hw_data", gson.toJson(list)).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                coordinator.syncHomeworkItemIfSignedIn(archivedHw)
+                coordinator.notifyLocalDataChanged()
+            }
         }
     }
 
@@ -296,17 +437,29 @@ class HomeworkManager(context: Context) {
         }
         val newList = list.filter { it.id != id }
         prefs.edit().putString("hw_data", gson.toJson(newList)).apply()
+        val coordinator = CloudSyncCoordinator.getInstance(appContext)
+        if (!coordinator.isApplyingCloudUpdate) {
+            coordinator.deleteHomeworkItemIfSignedIn(id)
+            coordinator.notifyLocalDataChanged()
+        }
     }
 }
 
 class SettingsManager(private val context: Context) {
-    private val prefs = context.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("school_diary_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
-    private val hwManager = HomeworkManager(context)
+    private val hwManager = HomeworkManager(appContext)
 
     var currentLanguage: String
         get() = prefs.getString("app_language", "ua") ?: "ua"
-        set(value) = prefs.edit().putString("app_language", value).apply()
+        set(value) {
+            prefs.edit().putString("app_language", value).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                coordinator.syncSettingsIfSignedIn()
+            }
+        }
 
     var apiKey: String
         get() = prefs.getString("groq_api_key", "") ?: ""
@@ -314,7 +467,68 @@ class SettingsManager(private val context: Context) {
 
     var geminiModel: String
         get() = prefs.getString("gemini_model", DEFAULT_GEMINI_MODEL) ?: DEFAULT_GEMINI_MODEL
-        set(value) = prefs.edit().putString("gemini_model", value).apply()
+        set(value) {
+            prefs.edit().putString("gemini_model", value).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                coordinator.syncSettingsIfSignedIn()
+            }
+        }
+
+    var dailyDigestEnabled: Boolean
+        get() = prefs.getBoolean("daily_digest_enabled", false)
+        set(value) {
+            prefs.edit().putBoolean("daily_digest_enabled", value).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                ReminderScheduler(appContext).scheduleDailyDigest()
+                coordinator.syncSettingsIfSignedIn()
+            }
+        }
+
+    var digestHour: Int
+        get() = prefs.getInt("digest_hour", 19)
+        set(value) {
+            prefs.edit().putInt("digest_hour", value.coerceIn(0, 23)).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                ReminderScheduler(appContext).scheduleDailyDigest()
+                coordinator.syncSettingsIfSignedIn()
+            }
+        }
+
+    var digestMinute: Int
+        get() = prefs.getInt("digest_minute", 0)
+        set(value) {
+            prefs.edit().putInt("digest_minute", value.coerceIn(0, 59)).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                ReminderScheduler(appContext).scheduleDailyDigest()
+                coordinator.syncSettingsIfSignedIn()
+            }
+        }
+
+    var lessonAlertsEnabled: Boolean
+        get() = prefs.getBoolean("lesson_alerts_enabled", false)
+        set(value) {
+            prefs.edit().putBoolean("lesson_alerts_enabled", value).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                ReminderScheduler(appContext).scheduleNextLessonAlert()
+                coordinator.syncSettingsIfSignedIn()
+            }
+        }
+
+    var minutesBeforeLesson: Int
+        get() = prefs.getInt("minutes_before_lesson", 5).coerceIn(1, 60)
+        set(value) {
+            prefs.edit().putInt("minutes_before_lesson", value.coerceIn(1, 60)).apply()
+            val coordinator = CloudSyncCoordinator.getInstance(appContext)
+            if (!coordinator.isApplyingCloudUpdate) {
+                ReminderScheduler(appContext).scheduleNextLessonAlert()
+                coordinator.syncSettingsIfSignedIn()
+            }
+        }
 
     fun exportData(
         incSchedule: Boolean,
@@ -443,6 +657,8 @@ class SettingsManager(private val context: Context) {
 
             unzipDir.deleteRecursively()
             tempZip.delete()
+            ReminderScheduler(appContext).rescheduleAll()
+            CloudSyncCoordinator.getInstance(appContext).notifyLocalDataChanged()
             true
         } catch (e: Exception) {
             e.printStackTrace(); false
